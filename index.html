@@ -3210,6 +3210,7 @@ const expOf=st=>{const x=meta(st);return x?x[0]:(EXPFIX[st[0]]||0);};
   const R0=render;render=function(){const x=R0.apply(this,arguments);try{window.mapCounts()}catch(e){}return x;};
   try{prog();}catch(e){}
 })();</script>
+<style>.mapview,.mapview *,.lootpanel,.lootpanel *,.logpanel,.logpanel *,.rptpanel,.rptpanel *{overscroll-behavior:contain}
 <style>.mapview{left:12px;right:12px;width:auto;max-width:none;max-height:none;top:12px;overflow:auto;z-index:48}
 body.lootopen .mapview{right:478px}
 @media (max-width:900px){body.lootopen .mapview{right:12px}.mapview.front{z-index:60}}
@@ -3474,5 +3475,14 @@ addEventListener("storage",e=>{if(!e.key)return;
   const J=v=>{try{return JSON.parse(v||"{}")}catch(x){return null}};
   if(e.key==="tsr_tasks"){const v=J(e.newValue);if(v){Object.keys(tdone).forEach(k=>delete tdone[k]);Object.assign(tdone,v);render();}}
   else if(e.key==="tsr_done"){const v=J(e.newValue);if(v){Object.keys(done).forEach(k=>delete done[k]);Object.assign(done,v);render();}}});
+</script>
+<script>
+// Scrolling over a floating panel (map view, loot list, game logs, report) scrolls only that panel:
+// at its top or bottom, or if it doesn't scroll at all, the page behind stays put.
+document.addEventListener("wheel",e=>{if(e.ctrlKey)return;const P=e.target.closest&&e.target.closest(".mapview,.lootpanel,.logpanel,.rptpanel");if(!P)return;
+  const dy=e.deltaY,dx=e.deltaX;for(let el=e.target;el&&el!==P.parentNode;el=el.parentNode){if(el.nodeType!==1)continue;const cs=getComputedStyle(el);
+    if(dy&&/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+1&&(dy<0?el.scrollTop>0:el.scrollTop+el.clientHeight<el.scrollHeight-1))return;
+    if(dx&&!dy&&/(auto|scroll)/.test(cs.overflowX)&&el.scrollWidth>el.clientWidth+1&&(dx<0?el.scrollLeft>0:el.scrollLeft+el.clientWidth<el.scrollWidth-1))return;}
+  e.preventDefault();},{passive:false});
 </script>
 </html>
