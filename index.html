@@ -278,6 +278,7 @@ window.askText=(msg,def,go)=>{let d=document.getElementById("askdlg");if(!d){d=d
     <p class="small muted">Starting rep <input id="rep0" type="number" step="0.01" min="-5" max="5" value="0.20" style="width:5em"> (all traders; The Unheard, USEC starts at 0.20). Rep is starting rep plus each checked task's actual reward.</p>
     <div class="tallywrap"><table class="tally"><thead><tr><th>Trader</th><th class="tcn" title="LL1 tasks done">LL1</th><th class="tcn" title="LL2+ tasks done">LL2</th><th title="Rep from your checked tasks">From tasks</th><th>In-game</th><th title="In-game rep minus rep from tasks">Dailies &amp; extras</th><th>Loyalty</th><th>Next level</th></tr></thead><tbody id="tallyb"></tbody></table></div>
     <p class="small muted">For squaring up with the game: type your in-game rep from the trader screen, and <b>Dailies &amp; extras</b> shows how far it is from what your checked tasks add up to (daily and weekly tasks, and anything else the guide doesn't track). The guide then uses your in-game number for loyalty and task locks.</p>
+    <p class="small muted" id="learnline" hidden></p>
   </details>
   <details class="opt refnotes" id="prepbox" open><summary><b>Before you start</b> <span class="muted">(money, hideout, trader unlocks, menus, carrying items)</span></summary>
   <div class="prep">
@@ -1587,8 +1588,11 @@ const TRUNLOCK={Ragman:[()=>!!done[1],"step 1 menu: pay Therapist"],Skier:[()=>!
   "BTR Driver":[()=>!!tdone[taskKey("A Helping Hand","Mechanic")]||Object.keys(tdone).some(k=>tdone[k]&&k.startsWith("BTR Driver|")),"take A Helping Hand from Mechanic (LL2, level 20); check it off, or any BTR Driver task, to show his tasks"]};
 function computeTLL(){const T=repCalc(),o={};Object.entries(T).forEach(([t,v])=>{if(!TRLL[t])return;const rp=repOf(t,v);let ll=1;(TRLL[t]||[]).forEach((x,i)=>{if(rp+1e-9>=x[1])ll=i+2});o[t]=ll;});return o;}
 const gDone=b=>!!GI[b]&&[...GI[b].keys].every(k=>tdone[k]);
+// How many tasks of a trader at one loyalty level are checked off (what "LL1 q3" style locks count).
+function qCount(tr,ll){return Object.entries(GI).filter(([n,g])=>g.tr===tr&&g.ll===ll&&!NOQ.has(n)&&!/^(The Tarkov Shooter|Sew it Good|The Survivalist Path - (?!Thrifty))/.test(n)&&gDone(n)).length;}
 function lockWhy(st){
   if(tdone[taskKey(st[0],st[1])]) return "";
+  if(ACC.has(baseOf(st[0]))) return "";
   const b=baseOf(st[0]),m=String(st[2]).match(/^(\d)(?: q(\d+))?/)||[],ll=+m[1]||1,q=+(m[2]||0),why=[];
   const u=TRUNLOCK[st[1]]; if(u&&!u[0]()) return st[1]+" isn't unlocked yet ("+u[1]+")";
   if(MLOCK[b]) return MLOCK[b];
@@ -1605,7 +1609,8 @@ function lockWhy(st){
   else if(p&&p[1]==="acc"){const kn=p[0].filter(n=>GI[n]);const fs=n=>{for(const r of ORDER)for(const x of r.stack)if(baseOf(x[0])===n)return x;return null;};
     if(kn.length&&kn.every(n=>{const x=fs(n);return x&&!gDone(n)&&lockWhy(x);}))why.push("opens once you can take "+kn.join(" or "));}
   else if(p&&p[1]!=="acc"){const kn=p[0].filter(n=>GI[n]);if(kn.length&&!(p[1]==="or"?kn.some(gDone):kn.every(gDone)))why.push("opens after "+kn.join(p[1]==="or"?" or ":" and "));}
-  if(q){const c=Object.entries(GI).filter(([n,g])=>g.tr===st[1]&&g.ll===ll&&!NOQ.has(n)&&!/^(The Tarkov Shooter|Sew it Good|The Survivalist Path - (?!Thrifty))/.test(n)&&gDone(n)).length;if(c<q)why.push(`needs ${q} ${st[1]} LL${ll} tasks done (${c} checked so far)`);}
+  if(q){const c=qCount(st[1],ll);if(c<q)why.push(`needs ${q} ${st[1]} LL${ll} tasks done (${c} checked so far)`);}
+  {const lg=LEARN[b];if(lg&&lg.f!=null&&!why.length){const c=qCount(st[1],ll);if(c<=lg.f)why.push(`your game didn't offer it yet with ${lg.f} ${st[1]} LL${ll} task${lg.f===1?"":"s"} done (${c} now)`);}}
   return why.join("; ");
 }
 const WALIAS={"Reserve":"Reserve (quest)","The Huntsman Path - Dragnet":"Dragnet"};
@@ -1622,6 +1627,12 @@ function tickTask(cb){const k=cb.dataset.k;
 addEventListener("pagehide",()=>{const ks=Object.keys(PEND);if(!ks.length)return;ks.forEach(k=>{clearTimeout(PEND[k].t);delete PEND[k];tdone[k]=true;});save();});
 // Tasks whose failure opens another task get an "I failed this" button; the task it opens gets an undo.
 const FAILOPENS=()=>{const o={};Object.entries(PREV).forEach(([n,p])=>{if(p[1]==="fail")p[0].forEach(x=>(o[x]=o[x]||[]).push(n));});return o;};
+function naBtn(st){const b=baseOf(st[0]),g=GI[b];if(!g||typeof LOGSTATE==="undefined"||LOGSTATE!=="on"||tdone[taskKey(st[0],st[1])]||ACC.has(b)||lockWhy(st))return"";
+  return ` <button type="button" class="lreset tna" data-fn="${esc(b)}" title="The guide thinks ${esc(g.tr)} offers this now, but your game doesn't: it stays hidden until you've done one more ${esc(g.tr)} LL${g.ll} task, and the guide learns the real unlock">Not offered yet</button>`;}
+document.addEventListener("click",e=>{const t=e.target;if(!t||!t.classList||!t.classList.contains("tna"))return;e.preventDefault();const b=t.dataset.fn,g=GI[b];if(!g)return;
+  const lg=LEARN[b]||{tr:g.tr,ll:g.ll};lg.f=Math.max(lg.f??-1,qCount(g.tr,g.ll));LEARN[b]=lg;saveLearn();render();
+  if(document.getElementById("mapview")&&!document.getElementById("mapview").hidden&&typeof window.__mapView==="function")window.__mapView(document.getElementById("mapview").dataset.map);});
+document.addEventListener("click",e=>{const t=e.target;if(!t||!t.classList||!t.classList.contains("accall"))return;e.preventDefault();ACCALL=t.dataset.on==="1";render();const V=document.getElementById("mapview");if(V&&!V.hidden&&window.__mapView)window.__mapView(V.dataset.map);});
 function failBtn(st){const b=baseOf(st[0]),fo=FAILOPENS();if(tdone[taskKey(st[0],st[1])])return"";
   if(fo[b]&&!lockWhy(st))return ` <button type="button" class="lreset tfail" data-fn="${esc(b)}" title="Failing it opens ${esc(fo[b].join(", "))}. The game logs mark this for you if they're connected">I failed this</button>`;
   const p=PREV[b];if(p&&p[1]==="fail"){const f=p[0].filter(n=>FAILED.has(n));if(f.length)return ` <button type="button" class="lreset tunfail" data-fn="${esc(f[0])}" title="Bring ${esc(f[0])} back">Didn't fail ${esc(f[0])}?</button>`;}
@@ -1632,7 +1643,7 @@ function taskLi(st,extra){
   const k=taskKey(st[0],st[1]); const id="t_"+k.replace(/[^A-Za-z0-9]/g,"_")+(extra?(extra==="mv"?"_mv":"_c"):"");
   if(edHide(st)) return ""; const lw=lockWhy(st); if(lw&&!lockShow(st)) return "";
   const pd=PEND[k],left=pd?Math.max(0,TICKMS-(Date.now()-pd.at)):0;
-  return `<li class="task${tdone[k]?" tdone":""}${lw?" locked":""}${pd?" tpend":""}"${pd?` style="--tleft:${left}ms;--tpast:-${TICKMS-left}ms"`:""}><label for="${id}"><input type="checkbox" id="${id}" data-k="${esc(k)}" ${tdone[k]||pd?"checked":""}> <span>${esc(st[0])}</span></label>${pdots(k)} <span class="tag">${TPIC[st[1]]?`<a class="wl" data-tn="${esc(st[0])}" href="${wikiUrl(st[0])}" target="_blank" rel="noopener" title="${esc(st[1])}: task details and wiki"><img class="tpic" src="${tp(st[1])}" alt="${st[1]}"></a>`:`<a class="wl" data-tn="${esc(st[0])}" href="${wikiUrl(st[0])}" target="_blank" rel="noopener">${st[1]}</a> `}LL${st[2]}${extra&&extra!=="mv"?` · from step ${extra}`:""}</span>${TASKKEY[st[0]]?` <span class="keyname">${esc(TASKKEY[st[0]])}</span>`:""}${UNLOCKS[st[0]]?` <span class="unlock">Unlocks ${esc(UNLOCKS[st[0]])}</span>`:""}${failBtn(st)}<br>${lw?`<span class="lockn">Not unlocked yet: ${esc(lw)}. </span>`:""}${OPTMAPS.has(baseOf(st[0]))&&Array.isArray(st[4])?`<span class="mapopt">${st[4].slice(0,-1).map(esc).join(", ")} or ${esc(st[4][st[4].length-1])}:</span> `:""}<span class="muted" style="font-size:13px">${lootHi(st,keyHi(esc(st[3])))}</span>${progBox(st)}</li>`;
+  return `<li class="task${tdone[k]?" tdone":""}${lw?" locked":""}${pd?" tpend":""}"${pd?` style="--tleft:${left}ms;--tpast:-${TICKMS-left}ms"`:""}><label for="${id}"><input type="checkbox" id="${id}" data-k="${esc(k)}" ${tdone[k]||pd?"checked":""}> <span>${esc(st[0])}</span></label>${pdots(k)} <span class="tag">${TPIC[st[1]]?`<a class="wl" data-tn="${esc(st[0])}" href="${wikiUrl(st[0])}" target="_blank" rel="noopener" title="${esc(st[1])}: task details and wiki"><img class="tpic" src="${tp(st[1])}" alt="${st[1]}"></a>`:`<a class="wl" data-tn="${esc(st[0])}" href="${wikiUrl(st[0])}" target="_blank" rel="noopener">${st[1]}</a> `}LL${st[2]}${extra&&extra!=="mv"?` · from step ${extra}`:""}</span>${TASKKEY[st[0]]?` <span class="keyname">${esc(TASKKEY[st[0]])}</span>`:""}${UNLOCKS[st[0]]?` <span class="unlock">Unlocks ${esc(UNLOCKS[st[0]])}</span>`:""}${failBtn(st)}${naBtn(st)}<br>${lw?`<span class="lockn">Not unlocked yet: ${esc(lw)}. </span>`:""}${OPTMAPS.has(baseOf(st[0]))&&Array.isArray(st[4])?`<span class="mapopt">${st[4].slice(0,-1).map(esc).join(", ")} or ${esc(st[4][st[4].length-1])}:</span> `:""}<span class="muted" style="font-size:13px">${lootHi(st,keyHi(esc(st[3])))}</span>${progBox(st)}</li>`;
 }
 
 const TRLL={Prapor:[[6,0.7],[21,2.7],[36,7.9]],Therapist:[[5,0.6],[18,2.1],[37,5.8]],Skier:[[7,0.6],[22,2.1],[38,5.8]],Peacekeeper:[[8,0.5],[19,2.2],[37,6]],Mechanic:[[12,0.6],[26,2.3],[40,7.6]],Ragman:[[12,0.5],[27,2],[42,6.5]],Jaeger:[[9,0.6],[17,2.1],[33,7.3]],Ref:[[15,0.25],[25,0.5],[35,1.2]]};
@@ -1695,8 +1706,16 @@ function repCalc(){
   {let c="";try{c=localStorage.getItem("tsr_case")||""}catch(e){}if(c==="keep"&&T.Prapor)T.Prapor.rep-=0.70;}
   return T;
 }
+// What the guide has learned about real unlocks on this device (Not offered yet + accepted counts). Copy sends it to the
+// clipboard as JSON so it can go into the guide's own task data; nothing leaves the device otherwise.
+function learnLine(){const el=document.getElementById("learnline");if(!el)return;const ks=Object.keys(LEARN);el.hidden=!ks.length;if(!ks.length)return;
+  const odd=ks.filter(k=>LEARN[k].x).length;
+  el.innerHTML=`<b>Learned unlocks:</b> ${ks.length} task${ks.length===1?"":"s"} from your game${odd?`, ${odd} that ${odd===1?"doesn't":"don't"} follow a simple count`:""}. <button type="button" class="lreset learncopy">Copy for the guide</button> <span class="learnok"></span>`;}
+document.addEventListener("click",async e=>{const t=e.target;if(!t||!t.classList||!t.classList.contains("learncopy"))return;e.preventDefault();
+  const out={v:1,build:LOGVER||"",learned:LEARN};let ok=false;try{await navigator.clipboard.writeText(JSON.stringify(out,null,1));ok=true;}catch(x){}
+  const s=t.parentNode.querySelector(".learnok");if(s)s.textContent=ok?"Copied: paste it to the guide's maintainer.":"Couldn't copy; your browser blocked the clipboard.";});
 function tally(){
-  const T=repCalc();
+  const T=repCalc();learnLine();
   document.getElementById("tallyb").innerHTML=Object.entries(T).map(([t,v])=>{
     const th=TRLL[t]||[];const rp=repOf(t,v);let ll=1;th.forEach((x,i)=>{if(rp+1e-9>=x[1])ll=i+2});
     const need=ll>1?th[ll-2][0]:0;const nx=th[ll-1];
@@ -1913,6 +1932,18 @@ const EODONLY=new Set(["The Good Times - Part 1", "Hell on Earth - Part 1", "Hel
 let EODON=false;try{EODON=localStorage.getItem("tsr_eod")==="1"}catch(e){}
 // Failed tasks (from the logs' fail notices, or marked by hand) are hidden; a task that restarts later comes back.
 let FAILED=new Set();try{FAILED=new Set(JSON.parse(localStorage.getItem("tsr_failed")||"[]"))}catch(e){}
+// Tasks this checklist has accepted in-game (start notices in the game logs; a fail notice removes one). While the logs
+// are connected and some are known, map views, map picks and the loot list go by these instead of the guide's own
+// unlock rules: you see what you actually have. "Show all open" in a map view switches back for this visit.
+let ACC=new Set();try{ACC=new Set(JSON.parse(localStorage.getItem("tsr_acc")||"[]"))}catch(e){}
+const saveAcc=()=>{try{localStorage.setItem("tsr_acc",JSON.stringify([...ACC]))}catch(e){}};
+let ACCALL=false;
+const accOn=()=>ACC.size>0&&!ACCALL&&typeof LOGSTATE!=="undefined"&&LOGSTATE==="on";
+// Learned unlocks, shared by every checklist on this device: per task, the most tasks of its trader and loyalty level
+// you had done while the game still didn't offer it ("f", from the Not offered yet button) and the count when you
+// accepted it ("c", from the logs). The guide keeps it locked up to f; f >= c means it isn't a count rule at all.
+let LEARN={};try{LEARN=JSON.parse(localStorage.getItem("tsr_learn")||"{}")||{}}catch(e){}
+const saveLearn=()=>{try{localStorage.setItem("tsr_learn",JSON.stringify(LEARN))}catch(e){}};
 const saveFailed=()=>{try{localStorage.setItem("tsr_failed",JSON.stringify([...FAILED]))}catch(e){}};
 // Is This a Reference? only pays off for Collector, so it stays out of sight until you collect (Prestige 5–6 or opted in).
 const edHide=st=>(!EODON&&EODONLY.has(st[0]))||(st[0]==="Is This a Reference?"&&!(typeof colNeeded==="function"&&colNeeded()))||(FAILED.size>0&&FAILED.has(String(st[0]).replace(/ \(.*\)$/,"")));
@@ -2164,7 +2195,7 @@ const saveAcct=()=>{try{localStorage.setItem("tsr_logacct",LOGACCT);localStorage
 // ---- One checklist per account + game mode ("slot"). The guide shows the slot of the most recent session;
 // other slots keep their own ticks, route steps, loot counts and Prestige.
 // Everything that belongs to one character: progress, plan choices, and its party identity (code, name, device id, linked owner).
-const SLOTK=["tsr_tasks","tsr_done","tsr_prog","tsr_lootclr","tsr_prestige","tsr_syncts","tsr_faction","tsr_ending","tsr_hw","tsr_hwauto","tsr_pcode","tsr_myname","tsr_pid","tsr_owner","tsr_party","tsr_pex","tsr_spoilopen","tsr_plevel","tsr_case","tsr_endlock","tsr_eod","tsr_failed","tsr_colwant"];
+const SLOTK=["tsr_tasks","tsr_done","tsr_prog","tsr_lootclr","tsr_prestige","tsr_syncts","tsr_faction","tsr_ending","tsr_hw","tsr_hwauto","tsr_pcode","tsr_myname","tsr_pid","tsr_owner","tsr_party","tsr_pex","tsr_spoilopen","tsr_plevel","tsr_case","tsr_endlock","tsr_eod","tsr_failed","tsr_colwant","tsr_acc"];
 let SLOTS={},SLOT="",LOGAUTO="";try{SLOTS=JSON.parse(localStorage.getItem("tsr_slots")||"{}");SLOT=localStorage.getItem("tsr_slot")||"";LOGAUTO=localStorage.getItem("tsr_logauto")||"";}catch(e){}
 const saveSlots=()=>{try{localStorage.setItem("tsr_slots",JSON.stringify(SLOTS));localStorage.setItem("tsr_slot",SLOT);localStorage.setItem("tsr_logauto",LOGAUTO)}catch(e){}};
 function slotLabel(k){const [p,m]=k.split("|");const a=(LOGACCTS[p]||{}).a;return (a?"Account "+a:p==="?"?"Unknown account":"Account "+p.slice(-4))+" · "+modeLab(m);}
@@ -2183,7 +2214,7 @@ function switchSlot(to,why){if(!to||to===SLOT)return false;
   PCODE=d.tsr_pcode||"";MYNAME=d.tsr_myname||"";PARTY=J("tsr_party","[]");PEX=new Set(J("tsr_pex","[]"));
   PID=d.tsr_pid||"";if(!/^[A-Za-z0-9_-]{6,40}$/.test(PID)){PID=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>"abcdefghijklmnopqrstuvwxyz0123456789"[b%36]).join("");try{localStorage.setItem("tsr_pid",PID)}catch(e){}}
   OWNER=d.tsr_owner||"";if(!OWNER||OWNER===PID){OWNER=newKey();try{localStorage.setItem("tsr_owner",OWNER)}catch(e){}}{const mn=document.getElementById("myname");if(mn)mn.value=MYNAME;}{const sc=document.getElementById("pstreamcb");if(sc)sc.checked=STREAM&&!STREAMOFF;}
-  EODON=d.tsr_eod==="1";COLWANT=d.tsr_colwant==="1";try{FAILED=new Set(JSON.parse(d.tsr_failed||"[]"))}catch(e){FAILED=new Set();}FACTION=d.tsr_faction||"USEC";ORDER.forEach(r=>r.stack=r.stackAll.filter(fok));window.__facLab&&window.__facLab();
+  EODON=d.tsr_eod==="1";COLWANT=d.tsr_colwant==="1";try{FAILED=new Set(JSON.parse(d.tsr_failed||"[]"))}catch(e){FAILED=new Set();}try{ACC=new Set(JSON.parse(d.tsr_acc||"[]"))}catch(e){ACC=new Set();}ACCALL=false;FACTION=d.tsr_faction||"USEC";ORDER.forEach(r=>r.stack=r.stackAll.filter(fok));window.__facLab&&window.__facLab();
   window.__setEnd&&window.__setEnd(d.tsr_ending||"Savior");window.__hwLoad&&window.__hwLoad();
   SLOT=to;saveSlots();render();if(typeof renderPrest==="function")renderPrest();renderLoot();if(PCODE)liveConnect();
   logToast((why||"Switched to")+": "+slotLabel(to));return true;}
@@ -2252,14 +2283,22 @@ async function logScan(){if(!LOGH||LOGSTATE!=="on"||LOGBUSY||window.TSR_PASSIVE)
     if(newest&&newest.d.n!==LOGAUTO){LOGAUTO=newest.d.n;saveSlots();if(newest.slot!==SLOT)switchSlot(newest.slot,"New session, showing");}
     LOGLAST=Date.now();LOGERR="";logCTA();}catch(e){LOGERR="Couldn't read the logs ("+(e&&e.name||"error")+").";if(e&&e.name==="NotAllowedError")LOGSTATE="need";}LOGBUSY=false;logUI();}
 // Fail notices hide a task on that checklist; a later start notice for the same task (it restarted) brings it back.
-async function applyFails(fl){const sls=Object.keys(fl);if(!sls.length)return;const nm=await taskNames(false);let ch=false;
+async function applyFails(fl){const sls=Object.keys(fl);if(!sls.length)return;const nm=await taskNames(false);let ch=false,accCh=false;
   sls.forEach(sl=>{const evs=fl[sl].slice().sort((a,b)=>a.t-b.t);const cur=sl===SLOT;let S;if(cur)S=FAILED;else{try{S=new Set(JSON.parse((SLOTS[sl]||{}).tsr_failed||"[]"))}catch(e){S=new Set();}}
     let c=false;evs.forEach(e=>{const n=nm[e.id];if(!n)return;const b=n.replace(/\s*\[PVE ZONE\]$/i,"");
       // A Lightkeeper task showing up in the logs means this character has reached him: his spoilers can show.
       if(cur&&e.k==="start"&&window.LKTASKS&&window.LKTASKS.has(b)&&!tdone["SEEN|Lightkeeper"]){tdone["SEEN|Lightkeeper"]=true;save();ch=true;}
-      if(e.k==="fail"&&!S.has(b)){S.add(b);c=true;}else if(e.k==="start"&&S.has(b)){S.delete(b);c=true;}});
+      if(e.k==="fail"&&!S.has(b)){S.add(b);c=true;}else if(e.k==="start"&&S.has(b)){S.delete(b);c=true;}
+      // Accepted tasks: this checklist's list, and (only for a fresh notice on this checklist) the learned count.
+      if(cur){if(e.k==="start"&&!ACC.has(b)){ACC.add(b);accCh=true;if(Date.now()-e.t<15*60e3)learnAccept(b);}else if(e.k==="fail"&&ACC.delete(b))accCh=true;}
+      else{let A;try{A=new Set(JSON.parse((SLOTS[sl]||{}).tsr_acc||"[]"))}catch(x){A=new Set();}const n0=A.size;if(e.k==="start")A.add(b);else if(e.k==="fail")A.delete(b);if(A.size!==n0){(SLOTS[sl]=SLOTS[sl]||{}).tsr_acc=JSON.stringify([...A]);saveSlots();}}});
     if(!c)return;if(cur){saveFailed();save();ch=true;}else{(SLOTS[sl]=SLOTS[sl]||{}).tsr_failed=JSON.stringify([...S]);saveSlots();}});
+  if(accCh){saveAcc();ch=true;}
   if(ch)render();}
+// You just accepted b in-game: note how many tasks of its trader and level you had done. If that's at or below the
+// "not offered yet" count you set, the count was off by a batch hand-in or it isn't a count rule: flag it (x).
+function learnAccept(b){const g=GI[b];if(!g)return;const c=qCount(g.tr,g.ll);const lg=LEARN[b]||{tr:g.tr,ll:g.ll};
+  lg.c=lg.c==null?c:Math.min(lg.c,c);if(lg.f!=null&&lg.f>=lg.c){lg.x=1;lg.f=lg.c-1;}LEARN[b]=lg;saveLearn();}
 // After the logs are connected: if the folder holds more game sessions than the automatic catch-up reads (the last
 // two), offer once to import the older ones. "Not now" hides it, except while the checklist is still completely empty.
 function impEmpty(){return !Object.values(done).some(Boolean)&&!Object.values(tdone).some(Boolean);}
@@ -3115,9 +3154,10 @@ const expOf=st=>{const x=meta(st);return x?x[0]:(EXPFIX[st[0]]||0);};
   const maxed=tr=>{const th=TRLL[tr];return !!th&&(TLL[tr]||1)>th.length;};
   const repOfTask=st=>{const b=baseOf(st[0]);if(REPS[b])return REPS[b];if(typeof REP0TASK!=="undefined"&&REP0TASK[b])return [];return [[st[1],(parseInt(st[2])||1)>=2?0.25:0.1]];};
   // Which tasks a tick set can take right now (lock rules run against that set).
-  function availFor(tset,sd,fl,eod){const T0=tdone,D0=done,L0=TLL,R0=REPOV,F0=FAILED,E0=EODON;try{if(tset){tdone=tset;done=sd||D0;REPOV={};FAILED=fl||new Set();EODON=!!eod;TLL=computeTLL();}
-      const out=new Set();allTasks().forEach(([k,st])=>{if(!tdone[k]&&!lockWhy(st))out.add(k);});return out;}
-    finally{if(tset){tdone=T0;done=D0;TLL=L0;REPOV=R0;FAILED=F0;EODON=E0;}}}
+  function availFor(tset,sd,fl,eod,all){const T0=tdone,D0=done,L0=TLL,R0=REPOV,F0=FAILED,E0=EODON,A0=ACC;try{if(tset){tdone=tset;done=sd||D0;REPOV={};FAILED=fl||new Set();EODON=!!eod;ACC=new Set();TLL=computeTLL();}
+      const acc=!tset&&!all&&accOn();
+      const out=new Set();allTasks().forEach(([k,st])=>{if(!tdone[k]&&(acc?ACC.has(baseOf(st[0]))&&!edHide(st):!lockWhy(st)))out.add(k);});return out;}
+    finally{if(tset){tdone=T0;done=D0;TLL=L0;REPOV=R0;FAILED=F0;EODON=E0;ACC=A0;}}}
   function raidMates(){if(typeof partyAll!=="function")return [];return SOLO?[]:partyAll().filter(p=>Array.isArray(p.done)&&p.live&&!PEX.has(pkey(p)));}
   function snapshot(){const mine=availFor(null),mates=raidMates().map(p=>{const t={};p.done.forEach(k=>t[k]=true);const sd={},fl=new Set();let eod=false;((LMEM[p.id]||{}).sd||[]).forEach(k=>{k=String(k);if(k.startsWith("fail:"))fl.add(k.slice(5));else if(k==="eod:1")eod=true;else sd[k]=true;});return {p,av:availFor(t,sd,fl,eod)};});return {mine,mates,tasks:allTasks()};}
   window.tsrSnapshot=snapshot;
@@ -3177,6 +3217,12 @@ const expOf=st=>{const x=meta(st);return x?x[0]:(EXPFIX[st[0]]||0);};
       const mx=th&&cur>th.length;
       return `<tr><td>${esc(tr)}</td><td class="mono">LL${cur}</td><td class="mono">${n}</td><td class="mono">${XP[tr]?XP[tr].toLocaleString():"—"}</td><td class="mono">${mx?"maxed":gain?(gain>0?"+":"")+gain.toFixed(2):"—"}</td><td class="small">${next}</td><td class="small">${flag}</td></tr>`;}).join("");
     // Party members in your raid who have a task open too get tagged after its trader and loyalty level.
+    // With the game logs connected, the view lists the tasks you've accepted; the guide's other open tasks wait behind
+    // "show them", where each gets a Not offered yet button that teaches the guide the real unlock.
+    let accLine="";if(typeof LOGSTATE!=="undefined"&&LOGSTATE==="on"&&ACC.size){const allH=availFor(null,null,null,null,true);
+      const more=S.tasks.filter(([k,st])=>(onMap(st,m)||(anyLike(st)&&anyHere(st,m)))&&allH.has(k)&&!S.mine.has(k)).length;
+      accLine=ACCALL?`<p class="small muted">Showing every task the guide thinks is open here. Mark any your trader doesn't offer with <b>Not offered yet</b>. <button type="button" class="lreset accall" data-on="0">Only my accepted tasks</button></p>`
+        :`<p class="small muted">Showing the tasks you've accepted in-game (from your game logs).${more?` ${more} more ${more===1?"is":"are"} open by the guide's rules but not accepted: <button type="button" class="lreset accall" data-on="1">show ${more===1?"it":"them"}</button>`:""}</p>`;}
     const party=S.mates.length?`<p class="small muted">Names after a task show who in your raid has it open too. Untick a player with <b>in my raid</b> in the Loot panel to leave them out.</p>`:"";
     const mates=st=>{const k=taskKey(st[0],st[1]);return S.mates.filter(x=>x.av.has(k)).map(x=>`<span class="mvmate" style="color:${esc(x.p.c)};border-color:${esc(x.p.c)}">${esc(PN(x.p.n))}</span>`).join("");};
     const byTrAll={};mineH.forEach(([k,st])=>(byTrAll[st[1]]=byTrAll[st[1]]||[]).push([st,0]));
@@ -3221,9 +3267,9 @@ const expOf=st=>{const x=meta(st);return x?x[0]:(EXPFIX[st[0]]||0);};
       <p class="small mvmeta"><span class="mvclock" data-m="${esc(m)}">${tkLine(m)}</span><span class="mvpulse">${pulseHTML()}</span></p>
       <p class="small">${mineH.length} task${mineH.length===1?"":"s"}${chSteps.length?` and ${chSteps.length} chapter step${chSteps.length===1?"":"s"}`:""} you can take on ${esc(m)} now${xpAll?`, worth ${xpAll.toLocaleString()} EXP`:""}, plus any-map and hand-in tasks.</p>
       ${rows||chSteps.length?"":"<p class='muted'>Nothing open on this map right now.</p>"}
-      ${bring}${repBox}${party}${chBlock}${list}`;
+      ${accLine}${bring}${repBox}${party}${chBlock}${list}`;
     {const d=V.querySelector("#mvrep");if(d)d.addEventListener("toggle",()=>{if(d.dataset.auto){delete d.dataset.auto;return;}try{localStorage.setItem("tsr_mvrep",d.open?"1":"0")}catch(e){}});}}
-  window.mapView=mapView;
+  window.mapView=mapView;window.__mapView=mapView;
   // Off-raid (and any other plain jump in the map row): first tap remembers your spot and jumps; a second tap while
   // you're still there takes you back. The map row stays put either way.
   document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("#mapnav button[data-go]:not([data-map])");if(!b)return;e.preventDefault();e.stopPropagation();
